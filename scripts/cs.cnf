@@ -1,0 +1,15 @@
+[req]
+distinguished_name = dn
+x509_extensions = v3_cs
+prompt = no
+[dn]
+CN = Boring Notch Local Signing
+OU = LAYNEZHANG
+O = Local Development
+C = CN
+[v3_cs]
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always

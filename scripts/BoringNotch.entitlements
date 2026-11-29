@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 以下为项目原始权限（boringNotch/boringNotch.entitlements，$(PRODUCT_BUNDLE_IDENTIFIER) 已展开）。
+	     自签重签时必须完整保留，否则沙盒内的日历/摄像头/AppleEvents 等权限会被系统拒绝，
+	     表现为「系统设置里已授权但仍提示无权限」。 -->
+	<!-- 注意：这里刻意 **不开** com.apple.security.app-sandbox。
+	     本项目原先用 ad-hoc 签名，沙盒不生效（没有 team id），所以一直是「事实上的非沙盒」在跑。
+	     自从换成自签证书身份后沙盒会真正生效，容器会被创建，进而让沙盒进程无法读取
+	     ~/.multica/config.json、也无法访问家目录下的 multica CLI 配置，Multica 卡片直接失效。
+	     为保持既有功能，这里显式不启用沙盒；日历等权限改由 TCC + UsageDescription 控制。 -->
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+	<key>com.apple.security.device.camera</key>
+	<true/>
+	<key>com.apple.security.files.bookmarks.app-scope</key>
+	<true/>
+	<key>com.apple.security.files.bookmarks.document-scope</key>
+	<true/>
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<key>com.apple.security.network.server</key>
+	<true/>
+	<key>com.apple.security.personal-information.calendars</key>
+	<true/>
+	<key>com.apple.security.temporary-exception.apple-events</key>
+	<array>
+		<string>com.spotify.client</string>
+		<string>com.apple.Music</string>
+	</array>
+	<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
+	<array>
+		<string>theboringteam.boringnotch-spks</string>
+		<string>theboringteam.boringnotch-spki</string>
+	</array>
+
+	<!-- ad-hoc / 自签身份下加载内嵌 framework 所需（hardened runtime 的 Library Validation） -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+</dict>
+</plist>

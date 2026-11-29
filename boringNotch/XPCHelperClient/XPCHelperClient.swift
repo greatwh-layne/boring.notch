@@ -1,5 +1,6 @@
 import Foundation
 import Cocoa
+import ApplicationServices
 import AsyncXPCConnection
 
 final class XPCHelperClient: NSObject {
@@ -96,8 +97,23 @@ final class XPCHelperClient: NSObject {
     }
     
     // MARK: - Accessibility
-    
+    //
+    // 说明：真正需要辅助功能权限的是主 app 里的 CGEventTap（MediaKeyInterceptor），
+    // 系统设置里记录的条目也属于主 app。而 XPC helper 里的 AXIsProcessTrusted()
+    // 检查的是 helper 自己 —— 它不会单独出现在辅助功能列表里，于是永远返回 false，
+    // 导致「已经授权 Boring Notch 但 HUD 开关仍然灰着」。
+    // 因此这里以主 app 的信任状态为准，helper 仅作为兜底。
+
+    /// 主 app 自身的辅助功能授权状态（与系统设置列表一致）
+    private static var isMainAppTrusted: Bool {
+        AXIsProcessTrusted()
+    }
+
     nonisolated func requestAccessibilityAuthorization() {
+        // 在主 app 里直接触发系统授权提示，条目即 "Boring Notch"
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+
         Task {
             let service = await MainActor.run {
                 ensureRemoteService()
@@ -109,6 +125,13 @@ final class XPCHelperClient: NSObject {
     }
     
     nonisolated func isAccessibilityAuthorized() async -> Bool {
+        if Self.isMainAppTrusted {
+            await MainActor.run {
+                notifyAuthorizationChange(true)
+            }
+            return true
+        }
+
         do {
             let service = await MainActor.run {
                 ensureRemoteService()
@@ -128,6 +151,25 @@ final class XPCHelperClient: NSObject {
     }
     
     nonisolated func ensureAccessibilityAuthorization(promptIfNeeded: Bool) async -> Bool {
+        if Self.isMainAppTrusted {
+            await MainActor.run {
+                notifyAuthorizationChange(true)
+            }
+            return true
+        }
+
+        if promptIfNeeded {
+            requestAccessibilityAuthorization()
+            // 给用户在系统设置里勾选留出一点时间后再回查一次
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            if Self.isMainAppTrusted {
+                await MainActor.run {
+                    notifyAuthorizationChange(true)
+                }
+                return true
+            }
+        }
+
         do {
             let service = await MainActor.run {
                 ensureRemoteService()
