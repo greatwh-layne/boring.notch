@@ -27,6 +27,8 @@ public enum NotchState {
 public enum NotchViews {
     case home
     case shelf
+    /// 工作台：日程（进行中 + 下一个）与 multica 任务
+    case agenda
 }
 
 enum SettingsEnum {

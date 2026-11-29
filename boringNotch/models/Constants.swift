@@ -176,6 +176,40 @@ extension Defaults.Keys {
     static let hideAllDayEvents = Key<Bool>("hideAllDayEvents", default: false)
     static let showFullEventTitles = Key<Bool>("showFullEventTitles", default: false)
     static let autoScrollToNextEvent = Key<Bool>("autoScrollToNextEvent", default: true)
+
+    // MARK: Agenda (工作台：日程卡片)
+    /// 是否在 notch 中显示「工作台」标签页
+    static let showAgendaTab = Key<Bool>("showAgendaTab", default: true)
+    /// 「下一个日程」向前查找的天数
+    static let agendaLookaheadDays = Key<Int>("agendaLookaheadDays", default: 7)
+    /// 下一个日程开始前多少分钟内，标签页图标显示红色角标
+    static let agendaReminderMinutes = Key<Int>("agendaReminderMinutes", default: 5)
+    /// 识别「本人」参会人的关键字（子串匹配，忽略大小写；匹配参会人姓名或邮箱地址）
+    /// 默认留空，请在「设置 → 工作台」里按需填写（例如自己的邮箱、姓名）
+    static let agendaSelfKeywords = Key<[String]>(
+        "agendaSelfKeywords",
+        default: []
+    )
+    /// 把日程过滤的判断过程写到系统日志（Console.app / log stream），前缀 [Agenda]
+    static let agendaDebugLogging = Key<Bool>("agendaDebugLogging", default: true)
+
+    // MARK: Multica (工作台：任务卡片)
+    static let showMulticaCard = Key<Bool>("showMulticaCard", default: true)
+    /// 关注的 agent id；为空表示关注全部 agent
+    static let multicaWatchlistAgentIDs = Key<Set<String>>("multicaWatchlistAgentIDs", default: [])
+    /// 轮询间隔（秒），最小 15
+    static let multicaPollInterval = Key<Int>("multicaPollInterval", default: 60)
+    /// 多久做一次「全量」任务查询（分钟）：agent list 的 status 字段不可信时的兜底
+    static let multicaFullScanMinutes = Key<Int>("multicaFullScanMinutes", default: 10)
+    /// multica 网页版地址，用来拼接 issue 链接（默认留空，请在设置页填写自己的实例地址）
+    static let multicaWebBaseURL = Key<String>(
+        "multicaWebBaseURL", default: "")
+    /// 关注的工作空间 id；为空表示用 multica 当前的默认工作空间
+    static let multicaWorkspaceIDs = Key<Set<String>>("multicaWorkspaceIDs", default: [])
+    /// 保底的工作空间 slug，用来拼接 issue 链接（拿不到 issue 所属工作空间时使用）
+    static let multicaWorkspaceSlug = Key<String>("multicaWorkspaceSlug", default: "")
+    /// multica 可执行文件路径；留空则自动探测
+    static let multicaCLIPath = Key<String>("multicaCLIPath", default: "")
     
     // MARK: Fullscreen Media Detection
     static let hideNotchOption = Key<HideNotchOption>("hideNotchOption", default: .nowPlayingOnly)

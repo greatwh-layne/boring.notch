@@ -192,6 +192,12 @@ class CalendarManager: ObservableObject {
         )
         self.events = eventsResult
     }
+
+    /// 供工作台（AgendaManager）使用：按当前勾选的日历读取任意时间段的日程
+    func fetchEvents(from start: Date, to end: Date) async -> [EventModel] {
+        let calendarIDs = selectedCalendars.map { $0.id }
+        return await calendarService.events(from: start, to: end, calendars: calendarIDs)
+    }
     
     func setReminderCompleted(reminderID: String, completed: Bool) async {
         await calendarService.setReminderCompleted(reminderID: reminderID, completed: completed)

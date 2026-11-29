@@ -116,6 +116,8 @@ struct Participant: Hashable {
     let status: AttendanceStatus
     let isOrganizer: Bool
     let isCurrentUser: Bool
+    /// 参会人地址（通常是 mailto:），用于按关键字识别本人
+    var url: URL? = nil
 }
 
 enum Priority {

@@ -39,6 +39,9 @@ struct SettingsView: View {
                 NavigationLink(value: "Calendar") {
                     Label("Calendar", systemImage: "calendar")
                 }
+                NavigationLink(value: "Agenda") {
+                    Label("工作台", systemImage: "calendar.badge.clock")
+                }
                 NavigationLink(value: "HUD") {
                     Label("HUDs", systemImage: "dial.medium.fill")
                 }
@@ -79,6 +82,8 @@ struct SettingsView: View {
                     Media()
                 case "Calendar":
                     CalendarSettings()
+                case "Agenda":
+                    AgendaSettings()
                 case "HUD":
                     HUD()
                 case "Battery":
@@ -502,6 +507,12 @@ struct HUD: View {
                                 XPCHelperClient.shared.requestAccessibilityAuthorization()
                             }
                             .buttonStyle(.borderedProminent)
+
+                            Button("打开系统设置") {
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
                         }
                     }
                     .padding(.top, 6)
@@ -812,6 +823,341 @@ struct CalendarSettings: View {
                 await calendarManager.checkReminderAuthorization()
             }
         }
+    }
+}
+
+// MARK: - 工作台（日程卡片 + Multica 任务卡片）
+
+struct AgendaSettings: View {
+    @Default(.agendaLookaheadDays) var lookaheadDays
+    @Default(.agendaReminderMinutes) var reminderMinutes
+    @Default(.agendaSelfKeywords) var selfKeywords: [String]
+    @Default(.multicaPollInterval) var pollInterval
+    @Default(.multicaFullScanMinutes) var fullScanMinutes
+    @Default(.multicaCLIPath) var cliPath
+    @Default(.multicaWebBaseURL) var webBaseURL
+    @Default(.multicaWorkspaceSlug) var workspaceSlug
+    @Default(.multicaWorkspaceIDs) var workspaceIDs: Set<String>
+    @Default(.multicaWatchlistAgentIDs) var watchlist: Set<String>
+
+    @ObservedObject private var multica = MulticaManager.shared
+    @ObservedObject private var agenda = AgendaManager.shared
+    @State private var keywordsText: String = ""
+
+    var body: some View {
+        Form {
+            scheduleSection
+            resultSection
+            multicaSection
+            workspaceSection
+            watchlistSection
+            linkSection
+        }
+        .accentColor(.effectiveAccent)
+        .navigationTitle("工作台")
+        .onAppear {
+            keywordsText = selfKeywords.joined(separator: "\n")
+            agenda.refresh()
+            multica.start()
+            multica.refreshNow()
+        }
+    }
+
+    private var scheduleSection: some View {
+        Section(header: Text("日程卡片")) {
+            Defaults.Toggle(key: .showAgendaTab) {
+                Text("在 notch 里显示「工作台」标签页")
+            }
+
+            Stepper(value: $lookaheadDays, in: 1...30) {
+                Text("「下一个日程」向前查找 \(lookaheadDays) 天")
+            }
+
+            Stepper(value: $reminderMinutes, in: 0...60) {
+                Text(reminderMinutes == 0
+                    ? "只在日程进行中时显示红色角标"
+                    : "日程开始前 \(reminderMinutes) 分钟起显示红色角标")
+            }
+
+            keywordsEditor
+
+            Text("使用「日历」设置页里勾选的日历；全天日程不参与「进行中 / 下一个」。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Defaults.Toggle(key: .agendaDebugLogging) {
+                Text("把日程 / 任务的判断明细写入系统日志")
+            }
+        }
+    }
+
+    private var keywordsEditor: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("识别「本人」的关键字（每行一个，忽略大小写，匹配参会人姓名或邮箱）")
+            TextField(
+                "例如 your-name@example.com",
+                text: $keywordsText,
+                axis: .vertical
+            )
+            .lineLimit(2...6)
+            .textFieldStyle(.roundedBorder)
+            .font(.system(.body, design: .monospaced))
+            HStack {
+                Button("应用") {
+                    applyKeywords()
+                }
+                .disabled(keywordsText == selfKeywords.joined(separator: "\n"))
+                Text("当前 \(selfKeywords.count) 个关键字")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Text("只显示「参会人里有本人，且本人状态为已接受」的日程；待定、未回复、已拒绝、拿不到本人状态的日程都会隐藏。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var resultSection: some View {
+        Section(header: Text("当前识别结果")) {
+            if !agenda.isAuthorized {
+                Text("没有日历访问权限，请在系统设置里授权")
+                    .foregroundColor(.red)
+                Button("打开日历权限设置") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            } else {
+                LabeledContent("进行中") {
+                    Text(currentSummary)
+                        .lineLimit(1)
+                }
+                LabeledContent("下一个") {
+                    Text(nextSummary)
+                        .lineLimit(1)
+                }
+            }
+            Button("立即刷新") {
+                agenda.refresh()
+            }
+        }
+    }
+
+    private var currentSummary: String {
+        guard let item = agenda.current else { return "无" }
+        return "\(item.event.title)（\(AgendaFormat.time(item.event.start))–\(AgendaFormat.time(item.event.end))）"
+    }
+
+    private var nextSummary: String {
+        guard let item = agenda.next else { return "无" }
+        return "\(AgendaFormat.dayLabel(item.event.start)) \(AgendaFormat.time(item.event.start)) \(item.event.title)"
+    }
+
+    private var multicaSection: some View {
+        Section(header: Text("Multica 任务卡片")) {
+            Defaults.Toggle(key: .showMulticaCard) {
+                Text("显示 Multica 卡片")
+            }
+
+            Stepper(value: $pollInterval, in: 15...600, step: 15) {
+                Text("刷新间隔 \(pollInterval) 秒")
+            }
+
+            Stepper(value: $fullScanMinutes, in: 2...60) {
+                Text("每 \(fullScanMinutes) 分钟做一次全量任务检查")
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                TextField("multica 路径", text: $cliPath)
+                    .textFieldStyle(.roundedBorder)
+                Text(cliPath.isEmpty
+                    ? "留空则自动探测，当前：\(multica.resolvedCLIPath ?? "未找到 multica，请手动填写路径")"
+                    : "使用上面填写的路径")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            multicaStatusRow
+
+            Button("立即刷新") {
+                multica.refreshNow()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var multicaStatusRow: some View {
+        if let error = multica.errorMessage {
+            Label(error, systemImage: "exclamationmark.circle")
+                .foregroundColor(.orange)
+                .lineLimit(3)
+        } else if let lastUpdated = multica.lastUpdated {
+            Label("上次刷新 \(relative(lastUpdated)) · 执行中 \(multica.runningTasks.count) 个 · 阻塞 \(multica.blockedIssues.count) 个", systemImage: "checkmark.circle")
+                .foregroundColor(.secondary)
+        } else {
+            Label("尚未刷新", systemImage: "clock")
+                .foregroundColor(.secondary)
+        }
+    }
+
+    private var workspaceSection: some View {
+        Section(header: Text("关注的工作空间（都不勾选 = 用 multica 的默认工作空间）")) {
+            HStack {
+                Button("恢复默认") {
+                    workspaceIDs = []
+                }
+                Button("重新加载列表") {
+                    multica.refreshNow()
+                }
+                Spacer()
+                if !multica.activeWorkspaces.isEmpty {
+                    Text("当前：\(multica.activeWorkspaces.map(\.name).joined(separator: "、"))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            if multica.workspaces.isEmpty {
+                HStack {
+                    Text("正在获取工作空间列表…")
+                        .foregroundStyle(.secondary)
+                    Button("重新加载") {
+                        multica.refreshNow()
+                    }
+                }
+            } else {
+                List {
+                    ForEach(multica.workspaces) { workspace in
+                        Toggle(isOn: workspaceBinding(workspace.id)) {
+                            HStack(spacing: 6) {
+                                Text(workspace.name)
+                                Text(workspace.slug)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                .frame(height: 160)
+            }
+
+            Text("勾选多个工作空间时，执行中的任务和阻塞 issue 会合并显示，链接会按各自的工作空间打开。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var watchlistSection: some View {
+        Section(header: Text("关注的 Agent（都不勾选 = 关注全部）")) {
+            HStack {
+                Button("恢复为全部") {
+                    watchlist = []
+                }
+                Button("全选") {
+                    watchlist = Set(multica.agents.map(\.id))
+                }
+                Text("勾选后，执行中的任务和阻塞 issue 都只看这些 agent 的")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if multica.agents.isEmpty {
+                HStack {
+                    Text("正在获取 agent 列表…")
+                        .foregroundStyle(.secondary)
+                    Button("重新加载") {
+                        multica.refreshNow()
+                    }
+                }
+            } else {
+                List {
+                    ForEach(multica.agents) { agent in
+                        Toggle(isOn: watchlistBinding(agent.id)) {
+                            HStack(spacing: 6) {
+                                Text(agent.name)
+                                if agent.status == "offline" {
+                                    Text("离线")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                if !agent.workspaceName.isEmpty {
+                                    Spacer(minLength: 4)
+                                    Text(agent.workspaceName)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(height: 240)
+            }
+        }
+    }
+
+    private var linkSection: some View {
+        Section(header: Text("链接")) {
+            TextField("网页版地址", text: $webBaseURL)
+                .textFieldStyle(.roundedBorder)
+            TextField("默认工作空间 slug", text: $workspaceSlug)
+                .textFieldStyle(.roundedBorder)
+            Text("issue 链接按它所属的工作空间拼接；只有拿不到所属工作空间时才用这里的 slug。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let url = MulticaManager.issueURL(issueID: nil, identifier: "INTE-1") {
+                Text("链接示例：\(url.absoluteString)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private func watchlistBinding(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { watchlist.contains(id) },
+            set: { isOn in
+                if isOn {
+                    watchlist.insert(id)
+                } else {
+                    watchlist.remove(id)
+                }
+            }
+        )
+    }
+
+    private func workspaceBinding(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { workspaceIDs.contains(id) },
+            set: { isOn in
+                if isOn {
+                    workspaceIDs.insert(id)
+                } else {
+                    workspaceIDs.remove(id)
+                }
+            }
+        )
+    }
+
+    private func applyKeywords() {
+        let keywords = keywordsText
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        selfKeywords = keywords
+        keywordsText = keywords.joined(separator: "\n")
+        agenda.refresh()
+    }
+
+    private func relative(_ date: Date) -> String {
+        let seconds = max(0, Date().timeIntervalSince(date))
+        if seconds < 5 { return "刚刚" }
+        if seconds < 60 { return "\(Int(seconds)) 秒前" }
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return "\(minutes) 分钟前" }
+        return "\(minutes / 60) 小时前"
     }
 }
 

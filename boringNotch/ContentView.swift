@@ -161,6 +161,12 @@ struct ContentView: View {
                         }
                     }
                     .onChange(of: vm.notchState) { _, newState in
+                        if newState == .open {
+                            // notch 展开：立即刷新工作台数据
+                            AgendaManager.shared.refresh()
+                            MulticaManager.shared.start()
+                            MulticaManager.shared.refreshNow()
+                        }
                         if newState == .closed && isHovering {
                             withAnimation {
                                 isHovering = false
@@ -214,6 +220,15 @@ struct ContentView: View {
         .background(dragDetector)
         .preferredColorScheme(.dark)
         .environmentObject(vm)
+        .onAppear {
+            // 启动后就开始准备工作台数据，这样展开 notch 时角标和卡片已经是新的
+            AgendaManager.shared.refresh()
+            MulticaManager.shared.start()
+            // 双指左右滑动切换标签页（只在 notch 展开时生效）
+            TabSwipeMonitor.shared.start { [vm] in
+                vm.notchState == .open
+            }
+        }
         .onChange(of: vm.anyDropZoneTargeting) { _, isTargeted in
             anyDropDebounceTask?.cancel()
 
@@ -349,6 +364,8 @@ struct ContentView: View {
                         NotchHomeView(albumArtNamespace: albumArtNamespace)
                     case .shelf:
                         ShelfView()
+                    case .agenda:
+                        AgendaView()
                     }
                 }
                 .transition(

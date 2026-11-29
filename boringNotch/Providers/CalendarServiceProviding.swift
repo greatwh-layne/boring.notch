@@ -221,7 +221,8 @@ extension Participant {
             name: participant.name ?? participant.url.absoluteString.replacingOccurrences(of: "mailto:", with: ""),
             status: .init(from: participant.participantStatus),
             isOrganizer: isOrganizer,
-            isCurrentUser: participant.isCurrentUser
+            isCurrentUser: participant.isCurrentUser,
+            url: participant.url
         )
     }
 }
