@@ -484,6 +484,8 @@ final class MulticaManager: ObservableObject {
     /// 启动轮询；重复调用无副作用
     func start() {
         guard pollTask == nil else { return }
+        // 没在设置里填网页地址时，从 CLI 配置里捞一个，保证 issue 链接可用
+        Self.loadAppURLFromCLIConfig()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
@@ -737,7 +739,7 @@ final class MulticaManager: ObservableObject {
     /// 把 issue 链接拼出来：{webBaseURL}/{workspaceSlug}/issues/{identifier}
     /// workspaceSlug 传 nil 时用设置里的保底 slug
     nonisolated static func issueURL(issueID: String?, identifier: String?, workspaceSlug: String? = nil) -> URL? {
-        let baseURL = Defaults[.multicaWebBaseURL].trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseURL = webBaseURL
         let candidate = (workspaceSlug?.isEmpty == false) ? workspaceSlug : Defaults[.multicaWorkspaceSlug]
         let slug = (candidate ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !baseURL.isEmpty else { return nil }
@@ -746,6 +748,36 @@ final class MulticaManager: ObservableObject {
         let key = (identifier?.isEmpty == false) ? identifier : issueID
         guard let key, !key.isEmpty else { return nil }
         return URL(string: "\(address)/\(path)/\(key)")
+    }
+
+    /// 网页版地址：优先用设置里填的，没填就退回 multica CLI 的 `app_url`
+    /// （`~/.multica/config.json`），这样不配置也能点开 issue 链接。
+    nonisolated static var webBaseURL: String {
+        let configured = Defaults[.multicaWebBaseURL]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !configured.isEmpty { return configured }
+        if !cachedAppURL.isEmpty { return cachedAppURL }
+        return ""
+    }
+
+    private nonisolated(unsafe) static var cachedAppURL = ""
+
+    /// 从 multica CLI 配置里读网页版地址，进程内只读一次
+    nonisolated static func loadAppURLFromCLIConfig() {
+        guard cachedAppURL.isEmpty else { return }
+        let path = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".multica/config.json")
+        guard let data = try? Data(contentsOf: path),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return }
+        for key in ["app_url", "web_url", "web_base_url"] {
+            if let value = json[key] as? String,
+               !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+                cachedAppURL = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                return
+            }
+        }
     }
 
     nonisolated static func statusLabel(_ status: String) -> String {

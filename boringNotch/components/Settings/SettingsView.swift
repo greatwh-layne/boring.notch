@@ -1128,7 +1128,7 @@ struct AgendaSettings: View {
 
     private var linkSection: some View {
         Section(header: Text("链接")) {
-            TextField("网页版地址", text: $webBaseURL)
+            TextField("网页版地址（留空则自动读取 multica CLI 的 app_url）", text: $webBaseURL)
                 .textFieldStyle(.roundedBorder)
             TextField("默认工作空间 slug", text: $workspaceSlug)
                 .textFieldStyle(.roundedBorder)

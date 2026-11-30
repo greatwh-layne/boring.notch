@@ -277,6 +277,8 @@ private struct ScheduleCard: View {
 private struct MulticaCard: View {
     @ObservedObject var multica: MulticaManager
     @Environment(\.openURL) private var openURL
+    /// 鼠标悬停的行（用于高亮 + 显示链接提示）
+    @State private var hoveredRow: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -346,74 +348,120 @@ private struct MulticaCard: View {
     }
 
     private func runningRow(_ task: MulticaManager.RunningTask) -> some View {
-        Button {
-            if let url = task.url {
-                openURL(url)
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Text(MulticaManager.statusLabel(task.status))
-                    .foregroundStyle(.blue)
-                    .fixedSize()
+        let rowID = "task-\(task.id)"
+        let url = task.url
+        let hovered = hoveredRow == rowID
 
-                // agent 名最多占 64pt：短名按实际宽度，长名在这里截断，不跟摘要抢空间
-                Text(task.agentName)
+        return HStack(spacing: 5) {
+            Text(MulticaManager.statusLabel(task.status))
+                .foregroundStyle(.blue)
+                .fixedSize()
+
+            // agent 名最多占 64pt：短名按实际宽度，长名在这里截断，不跟摘要抢空间
+            Text(task.agentName)
+                .foregroundStyle(agendaSecondaryColor)
+                .lineLimit(1)
+                .frame(maxWidth: 64, alignment: .leading)
+                .fixedSize()
+
+            Text(task.summary.isEmpty ? (task.issueIdentifier ?? "打开任务") : task.summary)
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(1)
+
+            Spacer(minLength: 2)
+
+            if let startedAt = task.startedAt {
+                Text(AgendaFormat.elapsed(startedAt))
                     .foregroundStyle(agendaSecondaryColor)
-                    .lineLimit(1)
-                    .frame(maxWidth: 64, alignment: .leading)
                     .fixedSize()
-
-                Text(task.summary.isEmpty ? (task.issueIdentifier ?? "打开任务") : task.summary)
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(1)
-
-                Spacer(minLength: 2)
-
-                if let startedAt = task.startedAt {
-                    Text(AgendaFormat.elapsed(startedAt))
-                        .foregroundStyle(agendaSecondaryColor)
-                        .fixedSize()
-                }
             }
-            .font(.caption)
-            .contentShape(Rectangle())
+
+            linkGlyph(url: url, hovered: hovered)
         }
-        .buttonStyle(.plain)
-        .help([task.issueIdentifier, task.summary].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n"))
+        .font(.caption)
+        .modifier(MulticaRowInteraction(
+            url: url, isHovered: $hoveredRow, rowID: rowID, open: { openURL($0) }))
+        .help(taskHelp(task))
     }
 
     private func blockedRow(_ issue: MulticaIssue) -> some View {
-        Button {
-            if let url = MulticaManager.issueURL(
-                issueID: issue.id, identifier: issue.identifier, workspaceSlug: issue.workspaceSlug)
-            {
-                openURL(url)
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Text(issue.identifier)
-                    .foregroundStyle(.orange)
+        let rowID = "issue-\(issue.id)"
+        let url = MulticaManager.issueURL(
+            issueID: issue.id, identifier: issue.identifier, workspaceSlug: issue.workspaceSlug)
+        let hovered = hoveredRow == rowID
+
+        return HStack(spacing: 5) {
+            Text(issue.identifier)
+                .foregroundStyle(.orange)
+                .underline(hovered)
+                .fixedSize()
+
+            Text(issue.title)
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 2)
+
+            if let updatedAt = issue.updatedAt {
+                Text(AgendaFormat.relativePast(updatedAt))
+                    .foregroundStyle(agendaSecondaryColor)
                     .fixedSize()
+            }
 
-                Text(issue.title)
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+            linkGlyph(url: url, hovered: hovered)
+        }
+        .font(.caption)
+        .modifier(MulticaRowInteraction(
+            url: url, isHovered: $hoveredRow, rowID: rowID, open: { openURL($0) }))
+        .help(
+            "\(issue.title)\n双击在浏览器中打开：\(url?.absoluteString ?? "未配置工作空间链接")")
+    }
 
-                Spacer(minLength: 2)
+    /// 行尾的「可打开」小图标：默认很淡，悬停时变亮
+    private func linkGlyph(url: URL?, hovered: Bool) -> some View {
+        Image(systemName: url == nil ? "minus.circle" : "arrow.up.right.square")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(hovered ? Color.white.opacity(0.75) : agendaMutedColor.opacity(0.5))
+            .fixedSize()
+    }
 
-                if let updatedAt = issue.updatedAt {
-                    Text(AgendaFormat.relativePast(updatedAt))
-                        .foregroundStyle(agendaSecondaryColor)
-                        .fixedSize()
+    private func taskHelp(_ task: MulticaManager.RunningTask) -> String {
+        var lines = [task.issueIdentifier, task.summary]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+        lines.append("双击在浏览器中打开：\(task.url?.absoluteString ?? "未配置工作空间链接")")
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// 行交互：悬停高亮、双击打开浏览器（单击不触发，避免滚动 / 阅读时误开）
+private struct MulticaRowInteraction: ViewModifier {
+    let url: URL?
+    @Binding var isHovered: String?
+    let rowID: String
+    let open: (URL) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.vertical, 1)
+            .padding(.horizontal, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Color.white.opacity(isHovered == rowID ? 0.08 : 0))
+            )
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside {
+                    isHovered = rowID
+                } else if isHovered == rowID {
+                    isHovered = nil
                 }
             }
-            .font(.caption)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(issue.title)
+            .onTapGesture(count: 2) {
+                if let url { open(url) }
+            }
     }
 }
