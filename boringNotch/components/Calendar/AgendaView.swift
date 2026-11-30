@@ -158,7 +158,7 @@ private struct ScheduleCard: View {
                     if let next = agenda.next {
                         nextRow(next)
                     } else if agenda.isAuthorized {
-                        Text("未来 \(lookaheadDays) 天没有已接受的日程")
+                        Text("未来 \(lookaheadDays) 天没有日程")
                             .font(.caption)
                             .foregroundStyle(agendaMutedColor)
                     }
@@ -243,6 +243,10 @@ private struct ScheduleCard: View {
                     HStack(spacing: 6) {
                         Text("下一个 · \(AgendaFormat.dayLabel(event.start))")
                             .foregroundStyle(agendaSecondaryColor)
+                        if item.status == .pending || item.status == .maybe {
+                            Text(item.status == .pending ? "待回复" : "暂定")
+                                .foregroundStyle(.orange)
+                        }
                         Spacer(minLength: 0)
                         Text(AgendaFormat.time(event.start))
                             .foregroundStyle(.white)

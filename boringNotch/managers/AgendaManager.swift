@@ -19,6 +19,8 @@ final class AgendaManager: ObservableObject {
     struct Item: Identifiable, Equatable {
         let event: EventModel
         let matchedBy: String
+        /// 本人在这条日程里的参与状态（用来在卡片上标记「待回复 / 暂定」）
+        let status: AttendanceStatus
         var id: String { event.id }
     }
 
@@ -119,39 +121,88 @@ final class AgendaManager: ObservableObject {
         next = newNext
         lastUpdated = now
         logIfNeeded(events: events, accepted: sorted, now: now)
+        dumpIfNeeded(events: events, accepted: sorted, now: now)
     }
 
-    /// 只保留「参会人里有本人，且本人的状态是已接受」的日程。
-    /// 全天日程、生日、提醒都不参与「进行中/下一个」的计算。
+    /// 只保留「本人参与的日程」：全天日程、生日、提醒不参与「进行中 / 下一个」；
+    /// 本人明确拒绝（declined）的不显示，其余（已接受 / 待回复 / 暂定 / 本人组织）都显示。
     static func filterAccepted(_ events: [EventModel], now: Date) -> [Item] {
-        events.compactMap { event in
+        let identities = learnSelfIdentities(from: events)
+        return events.compactMap { event in
             guard event.type.isEvent, !event.isAllDay, event.end > now else { return nil }
-            guard let match = matchSelf(in: event) else { return nil }
-            return Item(event: event, matchedBy: match)
+            guard let match = matchSelf(in: event, identities: identities) else { return nil }
+            guard match.status != .declined else { return nil }
+            return Item(event: event, matchedBy: match.via, status: match.status)
         }
     }
 
-    /// 识别本人：优先用 EventKit 的 isCurrentUser；
-    /// 否则用关键字做子串匹配（忽略大小写），匹配参会人的姓名或地址。
-    /// 返回nil 表示没找到本人；找到时返回匹配方式（用于调试日志）。
-    static func matchSelf(in event: EventModel) -> String? {
+    /// 本人身份的识别结果
+    struct SelfMatch {
+        let via: String
+        let status: AttendanceStatus
+        let isOrganizer: Bool
+    }
+
+    /// 从窗口内的所有日程中学习「本人」的身份标识（姓名 + 地址）。
+    ///
+    /// 飞书 CalDAV 里同一个人的地址有两种：真实邮箱（EventKit 能标成 isCurrentUser）和
+    /// `noreply_xxx@calendar.feishu.cn` 机器人地址（EventKit 认不出来）。只有姓名是共通的，
+    /// 所以先收集「确实被标记成本人」的姓名和地址，再用它们去匹配其余日程。
+    /// 学到的东西会持久化，避免某段窗口里恰好没有 isCurrentUser 的日程时又认不出自己。
+    static func learnSelfIdentities(from events: [EventModel]) -> Set<String> {
+        var learned = Set(Defaults[.agendaLearnedSelfIdentities])
+        let before = learned
+        for event in events {
+            for participant in event.participants where participant.isCurrentUser {
+                learned.insert(normalize(participant.name))
+                if let url = participant.url {
+                    let address = url.absoluteString
+                    learned.insert(normalize(address))
+                    learned.insert(normalize(
+                        address.replacingOccurrences(
+                            of: "mailto:", with: "", options: .caseInsensitive)))
+                }
+            }
+        }
+        learned.remove("")
+        if learned != before {
+            Defaults[.agendaLearnedSelfIdentities] = learned.sorted()
+        }
+        return learned
+    }
+
+    /// 识别本人：EventKit 的 isCurrentUser → 关键字 → 学到的身份标识。
+    /// 返回 nil 表示这条日程里没有本人。
+    static func matchSelf(in event: EventModel, identities: Set<String> = []) -> SelfMatch? {
         let keywords = Defaults[.agendaSelfKeywords]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
             .filter { !$0.isEmpty }
 
-        var matchedKeyword: String?
+        var keywordHit: SelfMatch?
+        var identityHit: SelfMatch?
         for participant in event.participants {
             if participant.isCurrentUser {
-                return "isCurrentUser"
+                return SelfMatch(
+                    via: "isCurrentUser", status: participant.status,
+                    isOrganizer: participant.isOrganizer)
             }
-            if matchedKeyword == nil, !keywords.isEmpty {
-                let haystack = Self.haystack(for: participant)
-                if let keyword = keywords.first(where: { haystack.contains($0) }) {
-                    matchedKeyword = "keyword「\(keyword)」"
-                }
+            let haystack = Self.haystack(for: participant)
+            if keywordHit == nil, let keyword = keywords.first(where: { haystack.contains($0) }) {
+                keywordHit = SelfMatch(
+                    via: "关键字「\(keyword)」", status: participant.status,
+                    isOrganizer: participant.isOrganizer)
+            }
+            if identityHit == nil, identities.contains(where: haystack.contains) {
+                identityHit = SelfMatch(
+                    via: "已识别身份", status: participant.status,
+                    isOrganizer: participant.isOrganizer)
             }
         }
-        return matchedKeyword
+        return keywordHit ?? identityHit
+    }
+
+    private static func normalize(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
     private static func haystack(for participant: Participant) -> String {
@@ -172,6 +223,74 @@ final class AgendaManager: ObservableObject {
         next = nil
     }
 
+    // MARK: - 诊断快照
+
+    /// 把窗口内的全部日程（包括「未识别到本人」而被隐藏的）写成一份文本快照，
+    /// 用来排查「明明有会议却没有显示」的问题。内容变化时才重写。
+    /// 文件位置：~/Library/Logs/BoringNotch/agenda-debug.log
+    private var lastDumpSignature = ""
+
+    private func dumpIfNeeded(events: [EventModel], accepted: [Item], now: Date) {
+        let signature = events
+            .map { "\($0.id)|\($0.title)|\($0.participants.count)|\(Int($0.start.timeIntervalSince1970))" }
+            .joined(separator: "\n")
+        guard signature != lastDumpSignature else { return }
+        lastDumpSignature = signature
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM-dd EEE HH:mm"
+        formatter.locale = Locale(identifier: "zh_CN")
+
+        let lookahead = min(max(Defaults[.agendaLookaheadDays], 1), 30)
+        var lines: [String] = []
+        lines.append("快照时间 \(formatter.string(from: Date()))  本地时区 \(TimeZone.current.identifier)")
+        lines.append(
+            "查询窗口 \(formatter.string(from: now.addingTimeInterval(-86400)))"
+                + " → \(formatter.string(from: now.addingTimeInterval(TimeInterval(lookahead * 86400))))")
+        lines.append(
+            "授权状态 \(CalendarManager.shared.calendarAuthorizationStatus.rawValue)"
+                + "  本人关键字 \(Defaults[.agendaSelfKeywords])")
+        let selected = CalendarManager.shared.selectedCalendarIDs
+        lines.append("日历勾选 \(selected.count)/\(CalendarManager.shared.eventCalendars.count)：")
+        for calendar in CalendarManager.shared.eventCalendars {
+            lines.append(
+                "  \(selected.contains(calendar.id) ? "✓" : "✗") \(calendar.title)"
+                    + " [\(calendar.account ?? "-")] \(calendar.id)")
+        }
+
+        lines.append("窗口内日程 \(events.count) 个：")
+        let identities = Self.learnSelfIdentities(from: events)
+        lines.append("已学习本人身份 \(identities.count) 个：\(identities.sorted().joined(separator: " | "))")
+        for event in events.sorted(by: { $0.start < $1.start }) {
+            let shown = accepted.contains { $0.event.id == event.id }
+            lines.append(
+                "—— [\(shown ? "显示" : "隐藏")] "
+                    + "\(formatter.string(from: event.start)) - \(formatter.string(from: event.end))"
+                    + " 「\(event.title)」 全天=\(event.isAllDay) 日历=\(event.calendar.title)")
+            let match = Self.matchSelf(in: event, identities: identities)
+            lines.append(
+                "     识别=\(match?.via ?? "未识别到本人")"
+                    + "  本人状态=\(match.map { String(describing: $0.status) } ?? "-")"
+                    + "  组织者=\(match?.isOrganizer == true)"
+                    + "  结束已过=\(event.end <= now)")
+            if event.participants.isEmpty {
+                lines.append("     参会人：无")
+            }
+            for participant in event.participants {
+                lines.append(
+                    "     参会人 \(participant.name) <\(participant.url?.absoluteString ?? "-")>"
+                        + " 状态=\(participant.status) 组织者=\(participant.isOrganizer)"
+                        + " 本人=\(participant.isCurrentUser)")
+            }
+        }
+
+        let dir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/BoringNotch", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("agenda-debug.log")
+        try? lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+    }
+
     // MARK: - Debug logging
 
     /// 只有当结果集合发生变化时才输出一次明细，避免每 30 秒刷屏
@@ -184,16 +303,17 @@ final class AgendaManager: ObservableObject {
         let formatter = DateFormatter()
         formatter.dateFormat = "MM-dd HH:mm"
         var lines: [String] = [
-            "日程过滤完成：窗口内共 \(events.count) 个日程，本人已接受 \(accepted.count) 个"
+            "日程过滤完成：窗口内共 \(events.count) 个日程，本人参与 \(accepted.count) 个"
         ]
+        let identities = Self.learnSelfIdentities(from: events)
         for event in events where event.type.isEvent && event.end > now {
-            if let match = Self.matchSelf(in: event) {
-                let status = event.attendance
+            if let match = Self.matchSelf(in: event, identities: identities) {
                 let shown = accepted.contains { $0.event.id == event.id }
                 lines.append(
                     "  [\(shown ? "显示" : "隐藏")] \(formatter.string(from: event.start)) 「\(event.title)」 "
-                        + "本人识别=\(match) 本人状态=\(status) \(event.isAllDay ? "(全天，不参与进行中/下一个)" : "")"
-                )
+                        + "本人识别=\(match.via) 本人状态=\(match.status) "
+                        + (match.isOrganizer ? "(我是组织者) " : "")
+                        + (event.isAllDay ? "(全天，不参与进行中/下一个)" : ""))
             } else {
                 lines.append("  [隐藏] \(formatter.string(from: event.start)) 「\(event.title)」 未识别到本人")
             }

@@ -832,6 +832,7 @@ struct AgendaSettings: View {
     @Default(.agendaLookaheadDays) var lookaheadDays
     @Default(.agendaReminderMinutes) var reminderMinutes
     @Default(.agendaSelfKeywords) var selfKeywords: [String]
+    @Default(.agendaLearnedSelfIdentities) var learnedIdentities: [String]
     @Default(.multicaPollInterval) var pollInterval
     @Default(.multicaFullScanMinutes) var fullScanMinutes
     @Default(.multicaCLIPath) var cliPath
@@ -881,6 +882,17 @@ struct AgendaSettings: View {
             }
 
             keywordsEditor
+
+            if !learnedIdentities.isEmpty {
+                HStack(spacing: 8) {
+                    Text("已自动识别本人身份 \(learnedIdentities.count) 个（姓名 / 邮箱），用于匹配飞书机器人地址")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button("清除") { learnedIdentities = [] }
+                        .buttonStyle(.link)
+                }
+            }
 
             Text("使用「日历」设置页里勾选的日历；全天日程不参与「进行中 / 下一个」。")
                 .font(.caption)
