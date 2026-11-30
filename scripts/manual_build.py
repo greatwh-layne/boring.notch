@@ -22,8 +22,22 @@ DD = os.path.join(PROJ, "build", "DerivedData")
 PROD = os.path.join(DD, "Build", "Products", "Release")
 APP_NAME = "Boring Notch.app"
 
-_xcode = subprocess.run(["xcode-select", "-p"], capture_output=True, text=True).stdout.strip()
-os.environ["DEVELOPER_DIR"] = _xcode or "/Applications/Xcode.app/Contents/Developer"
+# 上游仓库里存在、但不参与 app target 编译的源文件
+NOT_IN_TARGET = {
+    "boringNotch/components/BottomRoundedRectangle.swift",
+    "boringNotch/helpers/Clipboard+Content.swift",
+    "boringNotch/menu/StatusBarMenu.swift",
+    "boringNotch/utils/Logger.swift",
+}
+
+# 工具链：优先用完整 Xcode（DerivedData 里的 .swiftmodule 是 Xcode 的 swiftc 编的，
+# 混用 CommandLineTools 会报 "compiled module was created by a different version"）
+_XCODE_APP = "/Applications/Xcode.app/Contents/Developer"
+if os.path.isdir(_XCODE_APP):
+    os.environ["DEVELOPER_DIR"] = _XCODE_APP
+else:
+    _xcode = subprocess.run(["xcode-select", "-p"], capture_output=True, text=True).stdout.strip()
+    os.environ["DEVELOPER_DIR"] = _xcode or _XCODE_APP
 
 
 def run(cmd, **kw):
@@ -46,6 +60,14 @@ def source_list():
     listed = [l.strip().replace("\\", "")
               for l in open(file_list, encoding="utf-8").read().split("\n") if l.strip()]
     files = {f for f in listed if f.endswith(".swift") and os.path.exists(f)}
+    # Xcode 的 SwiftFileList 可能是旧的（新增文件不会自动进去），所以再按 git 里
+    # 的实际源文件补一遍；只有下面这几个上游遗留文件确实不属于 app target。
+    for f in git_files("ls-files", "boringNotch"):
+        if not f.endswith(".swift") or "Preview Content" in f:
+            continue
+        if f in NOT_IN_TARGET:
+            continue
+        files.add(os.path.join(PROJ, f))
     for f in git_files("ls-files", "--others", "--exclude-standard", "boringNotch"):
         if f.endswith(".swift") and "Preview Content" not in f:
             files.add(os.path.join(PROJ, f))

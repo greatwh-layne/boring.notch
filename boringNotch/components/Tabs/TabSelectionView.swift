@@ -196,8 +196,10 @@ final class TabSwipeMonitor {
         accumulator += dx
 
         if abs(accumulator) >= threshold {
-            // scrollingDeltaX 为正表示两指往左滑，按习惯往左滑是「下一个」
-            BoringViewCoordinator.shared.switchTab(by: accumulator > 0 ? -1 : 1)
+            // scrollingDeltaX > 0 表示两指往左滑，按习惯往左滑是「下一个」
+            let step = accumulator > 0 ? 1 : -1
+            BoringViewCoordinator.shared.switchTab(
+                by: Defaults[.reverseTabSwipe] ? -step : step)
             accumulator = 0
         }
         // 横滑事件不再往下传，免得卡片里的滚动视图出现横向回弹

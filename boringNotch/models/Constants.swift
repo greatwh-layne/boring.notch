@@ -180,6 +180,8 @@ extension Defaults.Keys {
     // MARK: Agenda (工作台：日程卡片)
     /// 是否在 notch 中显示「工作台」标签页
     static let showAgendaTab = Key<Bool>("showAgendaTab", default: true)
+    /// 反转双指横滑切换标签页的方向（系统「自然滚动」等设置不同时按需调整）
+    static let reverseTabSwipe = Key<Bool>("reverseTabSwipe", default: false)
     /// 「下一个日程」向前查找的天数
     static let agendaLookaheadDays = Key<Int>("agendaLookaheadDays", default: 7)
     /// 下一个日程开始前多少分钟内，标签页图标显示红色角标

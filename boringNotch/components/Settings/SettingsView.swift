@@ -847,6 +847,7 @@ struct AgendaSettings: View {
     var body: some View {
         Form {
             scheduleSection
+            swipeSection
             resultSection
             multicaSection
             workspaceSection
@@ -888,6 +889,22 @@ struct AgendaSettings: View {
             Defaults.Toggle(key: .agendaDebugLogging) {
                 Text("把日程 / 任务的判断明细写入系统日志")
             }
+        }
+    }
+
+    private var swipeSection: some View {
+        Section(header: Text("标签页切换")) {
+            Text("在 notch 展开时，用双指左右滑动可以切换标签页。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Defaults.Toggle(key: .reverseTabSwipe) {
+                Text("反转横滑方向")
+            }
+
+            Text("默认：两指往左滑切到下一个标签页。如果手感相反（例如更换了触控板、或系统「自然滚动」设置不同），打开上面的开关即可。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
