@@ -844,6 +844,7 @@ struct AgendaSettings: View {
     @ObservedObject private var multica = MulticaManager.shared
     @ObservedObject private var agenda = AgendaManager.shared
     @State private var keywordsText: String = ""
+    @State private var agentSearch: String = ""
 
     var body: some View {
         Form {
@@ -1080,18 +1081,30 @@ struct AgendaSettings: View {
     }
 
     private var watchlistSection: some View {
-        Section(header: Text("关注的 Agent（都不勾选 = 关注全部）")) {
-            HStack {
-                Button("恢复为全部") {
+        Section(header: Text(watchlistHeader)) {
+            HStack(spacing: 8) {
+                TextField("搜索 agent 名称或工作空间", text: $agentSearch)
+                    .textFieldStyle(.roundedBorder)
+                Button("重新加载") {
+                    multica.refreshNow()
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button("全选当前列表") {
+                    watchlist.formUnion(filteredAgents.map(\.id))
+                }
+                Button("全部取消") {
                     watchlist = []
                 }
-                Button("全选") {
-                    watchlist = Set(multica.agents.map(\.id))
+                .help("取消后不再按 agent 过滤，所有 agent 都会显示")
+                Spacer(minLength: 0)
+                if !agentSearch.isEmpty {
+                    Button("清除搜索") { agentSearch = "" }
+                        .buttonStyle(.link)
                 }
-                Text("勾选后，执行中的任务和阻塞 issue 都只看这些 agent 的")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
+
             if multica.agents.isEmpty {
                 HStack {
                     Text("正在获取 agent 列表…")
@@ -1101,29 +1114,103 @@ struct AgendaSettings: View {
                     }
                 }
             } else {
-                List {
-                    ForEach(multica.agents) { agent in
-                        Toggle(isOn: watchlistBinding(agent.id)) {
+                ScrollView(.vertical, showsIndicators: true) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(agentGroups, id: \.name) { group in
                             HStack(spacing: 6) {
-                                Text(agent.name)
-                                if agent.status == "offline" {
-                                    Text("离线")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                Text(group.name)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Text("\(group.agents.count)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.top, 6)
+                            .padding(.bottom, 2)
+
+                            ForEach(group.agents) { agent in
+                                Toggle(isOn: watchlistBinding(agent.id)) {
+                                    HStack(spacing: 6) {
+                                        Text(agent.name)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        if agent.status == "offline" {
+                                            Text("离线")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
                                 }
-                                if !agent.workspaceName.isEmpty {
-                                    Spacer(minLength: 4)
-                                    Text(agent.workspaceName)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
+                                .toggleStyle(.checkbox)
                             }
                         }
+
+                        if filteredAgents.isEmpty {
+                            Text("没有匹配的 agent")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 8)
+                        }
                     }
+                    .padding(.horizontal, 2)
                 }
-                .frame(height: 240)
+                .frame(height: 320)
+
+                if !orphanWatchlistIDs.isEmpty {
+                    Text("有 \(orphanWatchlistIDs.count) 个已勾选的 agent 不在当前工作空间里（可能已删除或换了空间）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
+
+            Text("勾选后，执行中的任务和阻塞 issue 都只看这些 agent 的；全部取消勾选 = 关注全部。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
+    }
+
+    private var watchlistHeader: String {
+        guard !multica.agents.isEmpty else { return "关注的 Agent" }
+        let breakdown = multica.activeWorkspaces
+            .map { workspace in
+                let count = multica.agents.filter { $0.workspaceID == workspace.id }.count
+                return "\(workspace.name) \(count)"
+            }
+            .joined(separator: " · ")
+        let selected = watchlist.isEmpty ? "全部" : "\(watchlist.count) 个"
+        return "关注的 Agent（共 \(multica.agents.count) 个：\(breakdown)；已勾选 \(selected)）"
+    }
+
+    /// 按工作空间分组；组内离线排在后面、再按名称排序，方便找
+    private var agentGroups: [(name: String, agents: [MulticaAgent])] {
+        let grouped = Dictionary(grouping: filteredAgents) { agent in
+            agent.workspaceName.isEmpty ? "未标记工作空间" : agent.workspaceName
+        }
+        return grouped
+            .map { key, value in
+                (name: key,
+                 agents: value.sorted { lhs, rhs in
+                     let lhsOffline = lhs.status == "offline"
+                     let rhsOffline = rhs.status == "offline"
+                     if lhsOffline != rhsOffline { return !lhsOffline }
+                     return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+                 })
+            }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private var filteredAgents: [MulticaAgent] {
+        let query = agentSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return multica.agents }
+        return multica.agents.filter {
+            $0.name.lowercased().contains(query) || $0.workspaceName.lowercased().contains(query)
+        }
+    }
+
+    private var orphanWatchlistIDs: Set<String> {
+        watchlist.subtracting(Set(multica.agents.map(\.id)))
     }
 
     private var linkSection: some View {
@@ -1166,6 +1253,8 @@ struct AgendaSettings: View {
                 } else {
                     workspaceIDs.remove(id)
                 }
+                // 工作空间变了，agent / issue 列表要重新拉一遍，否则下面的关注列表还是旧空间的
+                multica.refreshNow()
             }
         )
     }
